@@ -38,12 +38,14 @@ private:
 		blueprint lookup filters on the ParentClass tag, so scanned tile blueprints are dropped and only
 		tiles already present in AssetRegistry.bin are loaded. Cache the scanned tile FAssetData entries and
 		append them to UObjectLibrary::GetAssetDataList for tile libraries.
+
+		Tile folders can also contain non-tile Blueprints (for example props under Tiles/<Theme>/Props).
+		The game assumes every injected entry is an ATile subclass, so each candidate is resolved and only
+		classes derived from ATile are cached.
 	*/
 	struct TileAssetCache
 	{
-		SDK::FAssetData* data = nullptr;
-		int count = 0;
-		int capacity = 0;
+		std::vector<const SDK::FAssetData*> entries;
 	};
 
 	static inline std::filesystem::path configFilePath;

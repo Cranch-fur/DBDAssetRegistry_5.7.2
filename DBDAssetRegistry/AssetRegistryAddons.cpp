@@ -601,6 +601,21 @@ void AssetRegistryAddons::BuildTileAssetCache(SDK::UObject* registryObject)
 	if (registryObject == nullptr)
 		return;
 
+	if (tileBaseClass == nullptr)
+		tileBaseClass = SDK::ATile::StaticClass();
+
+	if (tileBaseClass == nullptr)
+	{
+		printf("[DBDAssetRegistry] Couldn't resolve ATile class, skipping tile asset cache so non-tile assets aren't injected\n");
+		return;
+	}
+
+	if (SDK::UAssetRegistryHelpers::GetDefaultObj() == nullptr)
+	{
+		printf("[DBDAssetRegistry] Couldn't resolve AssetRegistryHelpers, skipping tile asset cache\n");
+		return;
+	}
+
 	SDK::UFunction* function = GetAssetRegistryFunction("GetAssetsByPath");
 	if (function == nullptr)
 	{
@@ -609,6 +624,7 @@ void AssetRegistryAddons::BuildTileAssetCache(SDK::UObject* registryObject)
 	}
 
 	int totalAssets = 0;
+	int totalSkipped = 0;
 	for (const Entry& entry : entries)
 	{
 		if (entry.isFolder == false)
@@ -625,20 +641,48 @@ void AssetRegistryAddons::BuildTileAssetCache(SDK::UObject* registryObject)
 		InvokeFunction(registryObject, function, &parms);
 
 		RawFAssetDataArray* raw = reinterpret_cast<RawFAssetDataArray*>(&parms.OutAssetData);
-		if (raw->data != nullptr && raw->count > 0)
-		{
-			TileAssetCache cache;
-			cache.data = raw->data;
-			cache.count = raw->count;
-			cache.capacity = raw->capacity;
-			tileAssetCaches.push_back(cache);
-			totalAssets += cache.count;
+		if (raw->data == nullptr || raw->count <= 0)
+			continue;
 
-			printf("[DBDAssetRegistry] Cached %d tile asset(s) from \"%s\" for UObjectLibrary injection\n", cache.count, WideToUtf8(entry.virtualPath).c_str());
+		TileAssetCache cache;
+		std::set<std::string> loggedSkippedPackages;
+		int skippedCount = 0;
+		for (int index = 0; index < raw->count; index++)
+		{
+			const SDK::FAssetData* source = raw->data + index;
+			SDK::UClass* assetClass = SDK::UAssetRegistryHelpers::GetClass(*source);
+			if (assetClass != nullptr && assetClass->IsSubclassOf(tileBaseClass))
+			{
+				cache.entries.push_back(source);
+				continue;
+			}
+
+			skippedCount++;
+			const std::string packageName = source->PackageName.GetRawString();
+			if (loggedSkippedPackages.insert(packageName).second)
+			{
+				const std::string assetName = source->AssetName.ToString();
+				const std::string className = assetClass != nullptr ? assetClass->GetName() : std::string("<null>");
+				printf("[DBDAssetRegistry] Skipping non-tile asset \"%s/%s\" (class \"%s\")\n",
+					packageName.c_str(), assetName.c_str(), className.c_str());
+			}
 		}
+
+		totalSkipped += skippedCount;
+		if (cache.entries.empty())
+		{
+			printf("[DBDAssetRegistry] No tile assets in \"%s\" (%d non-tile entry/entries skipped)\n", WideToUtf8(entry.virtualPath).c_str(), skippedCount);
+			continue;
+		}
+
+		const size_t tileCount = cache.entries.size();
+		tileAssetCaches.push_back(std::move(cache));
+		totalAssets += static_cast<int>(tileCount);
+
+		printf("[DBDAssetRegistry] Cached %zu tile asset(s) from \"%s\" for UObjectLibrary injection (%d non-tile entry/entries skipped)\n", tileCount, WideToUtf8(entry.virtualPath).c_str(), skippedCount);
 	}
 
-	printf("[DBDAssetRegistry] Tile asset cache: %d package(s) in %zu folder(s)\n", totalAssets, tileAssetCaches.size());
+	printf("[DBDAssetRegistry] Tile asset cache: %d package(s) in %zu folder(s), %d non-tile entry/entries skipped\n", totalAssets, tileAssetCaches.size(), totalSkipped);
 }
 
 bool AssetRegistryAddons::InstallTileLibraryHook()
@@ -712,12 +756,10 @@ void __fastcall AssetRegistryAddons::HookGetAssetDataList(SDK::UObjectLibrary* l
 	int appendedCount = 0;
 	for (const TileAssetCache& cache : tileAssetCaches)
 	{
-		if (cache.data == nullptr || cache.count <= 0)
-			continue;
-
-		for (int index = 0; index < cache.count; index++)
+		for (const SDK::FAssetData* source : cache.entries)
 		{
-			const SDK::FAssetData* source = cache.data + index;
+			if (source == nullptr)
+				continue;
 
 			bool alreadyPresent = false;
 			for (int existingIndex = 0; existingIndex < out->count; existingIndex++)
@@ -742,7 +784,7 @@ void __fastcall AssetRegistryAddons::HookGetAssetDataList(SDK::UObjectLibrary* l
 				void* newData = reallocMemory(out->data, static_cast<size_t>(newCapacity) * sizeof(SDK::FAssetData), alignof(SDK::FAssetData));
 				if (newData == nullptr)
 				{
-					printf("[DBDAssetRegistry] FMemory::Realloc failed while appending %d tile asset(s) to UObjectLibrary\n", cache.count);
+					printf("[DBDAssetRegistry] FMemory::Realloc failed while appending tile asset(s) to UObjectLibrary\n");
 					break;
 				}
 

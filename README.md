@@ -73,7 +73,7 @@ A cooked runtime scan creates Blueprint `FAssetData` records without the `Parent
 
 The plugin fixes this in three steps:
 
-1. `BuildTileAssetCache` calls `AssetRegistry.GetAssetsByPath` for each config folder under `/Game/Blueprints/Tiles/`. It stores the raw `FAssetData` array (data pointer, count and capacity).
+1. `BuildTileAssetCache` calls `AssetRegistry.GetAssetsByPath` for each config folder under `/Game/Blueprints/Tiles/`. It resolves each candidate with `UAssetRegistryHelpers::GetClass` and keeps only classes derived from `ATile`. Non-tile Blueprints in those folders (for example props under `Tiles/<Theme>/Props`) are skipped and logged. It stores pointers to the accepted `FAssetData` records. The raw result arrays stay alive for the process lifetime.
 2. `InstallTileLibraryHook` finds `UObjectLibrary::GetAssetDataList` in the `ObjectLibrary` default object vtable and hooks it with MinHook. The virtual function slot is at vtable byte offset `+0x298`.
 3. `HookGetAssetDataList` calls the original function first. It then checks the library:
    - `bHasBlueprintClasses` must be true.
@@ -122,7 +122,8 @@ The plugin writes messages with the `[DBDAssetRegistry]` prefix. Check these lin
 - `Parsed N entry/entries`
 - `Scanning folder "..."` or `Scanning file "..."`
 - `Folder "..." scanned in N ms, N asset(s) found in AssetRegistry`
-- `Cached N tile asset(s) from "..." for UObjectLibrary injection`
+- `Cached N tile asset(s) from "..." for UObjectLibrary injection (... non-tile entry/entries skipped)`
+- `Skipping non-tile asset "..." (class "...")`
 - `Hooked UObjectLibrary::GetAssetDataList at 0x...`
 - `Injected N scanned tile asset(s) into UObjectLibrary::GetAssetDataList`
 - `Refreshed ContentScheduleManager theme record map from AssetRegistry (..., result true)`
